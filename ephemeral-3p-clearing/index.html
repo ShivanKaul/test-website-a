@@ -23,7 +23,7 @@
     </p>
     <div class="status" id="status"></div>
     <table>
-      <thead><tr><th>Storage</th><th>Result</th></tr></thead>
+      <thead><tr><th>Storage</th><th>Result</th><th>Value</th></tr></thead>
       <tbody id="results"></tbody>
     </table>
   </div>
@@ -84,10 +84,15 @@
         else [text, cls] = ['PASS: cleared', 'ok'];
 
         const row = document.createElement('tr');
-        row.append(document.createElement('td'), document.createElement('td'));
+        row.append(document.createElement('td'), document.createElement('td'), document.createElement('td'));
         row.cells[0].textContent = label;
         row.cells[1].textContent = text;
         row.cells[1].className = cls;
+        if (cell?.ok) {
+          const code = document.createElement('code');
+          code.textContent = String(cell.value);
+          row.cells[2].append(code);
+        }
         return row;
       }));
     }
