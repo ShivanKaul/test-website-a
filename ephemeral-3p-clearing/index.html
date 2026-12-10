@@ -1,530 +1,158 @@
 <!doctype html>
-<title>Ephemeral third-party storage clearing test</title>
-<style>
-  body {
-    font-size: 16px;
-    max-width: 1120px;
-    margin: 32px auto;
-    padding: 0 16px;
-  }
-
-  button {
-    margin: 4px 8px 4px 0;
-    padding: 8px 12px;
-  }
-
-  iframe {
-    width: 100%;
-    height: 180px;
-    border: 1px solid var(--line);
-  }
-
-  input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 8px;
-    font: 14px ui-monospace, monospace;
-  }
-
-  .pass,
-  .absent {
-    color: var(--ok);
-    font-weight: 700;
-  }
-
-  .fail {
-    color: var(--bad);
-    font-weight: 700;
-  }
-
-  .warn {
-    color: var(--warn);
-    font-weight: 700;
-  }
-
-  .box {
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 16px;
-    margin: 16px 0;
-    background: var(--panel);
-  }
-</style>
-<h1>Ephemeral third-party storage clearing test</h1>
-
-<section class="box">
-  <h2>What this tests</h2>
-
-  <p>
-    This page tests whether state written by a third-party iframe is cleared
-    after the embedding first-party site is closed, navigated away from, or
-    after a full browser restart.
-  </p>
-
-  <p>
-    The top-level page is the first-party site. The iframe is the third-party
-    site. The iframe writes unique values into storage APIs, then this
-    page checks whether those values can still be read.
-  </p>
-</section>
-
-<section class="box">
-  <h2>Expected behavior</h2>
-
-  <ul>
-    <li>
-      <strong>Same-session phase:</strong> values should be present. This
-      confirms the test can write and read third-party state during the active
-      first-party session.
-    </li>
-    <li>
-      <strong>After-close phase:</strong> values should be absent or changed. If
-      the same value is still present, third-party state survived after the
-      first-party site went away. Brave clears ephemeral third-party storage
-      when the last top-level tab for the embedding first-party origin is closed
-      or navigated away, after a 30-second grace period
-      (<a href="https://brave.com/privacy-updates/7-ephemeral-storage/">Brave blog</a>,
-      <a href="https://github.com/brave/brave-browser/wiki/Ephemeral-Storage-Design">design doc</a>).
-    </li>
-    <li>
-      <strong>After-restart phase:</strong> values should be absent or changed.
-      If the same value is still present after restarting the browser, the
-      third-party state survived across browser sessions. Safari keeps
-      partitioned third-party storage in memory only and clears it when the
-      browser quits
-      (<a href="https://webkit.org/tracking-prevention/">WebKit Tracking Prevention</a>,
-      <a href="https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/">Full Third-Party Cookie Blocking</a>).
-    </li>
-  </ul>
-
-  <p>
-    Before running the after-close test, close any other tabs open to this
-    first-party origin. If another first-party tab remains open, the storage
-    partition may legitimately remain alive.
-  </p>
-</section>
-
-<section>
-  <h2>Test configuration</h2>
-
-  <p>
-    First-party controller:
-    <code id="top-origin"></code>
-  </p>
-
-  <p>
-    Third-party iframe origin:
-    <code id="child-origin"></code>
-  </p>
-
-  <p>
-    Token:
-    <code id="token"></code>
-  </p>
-</section>
-
-<section>
-  <h2>Controls</h2>
-
-  <button id="write-read">Write + read in same first-party session</button>
-  <button id="bounce">Write, navigate away for 45s, return, read again</button>
-  <button id="restart">Prepare manual browser-restart test</button>
-  <button id="read-only">Read only</button>
-  <button id="clear">Clear third-party state</button>
-</section>
-
-<section id="restart-instructions"></section>
-
-<section>
-  <h2>Third-party frame</h2>
-  <iframe id="child"></iframe>
-</section>
-
-<section>
-  <h2>Verdict</h2>
-  <div id="phase" class="muted">No test has run yet.</div>
-  <div id="summary"></div>
-</section>
-
-<section>
-  <h2>Raw result</h2>
-  <pre id="out"></pre>
-</section>
-
-<script>
-const TEST_PATH = "/ephemeral-3p-clearing/";
-const params = new URLSearchParams(location.search);
-
-const TESTS = [
-  { key: "cacheStorage", label: "Cache API" },
-  { key: "cookieHTTP", label: "cookie (HTTP)" },
-  { key: "cookieJS", label: "cookie (JS)" },
-  { key: "cookieStore", label: "CookieStore" },
-  { key: "indexedDB", label: "indexedDB" },
-  { key: "localStorage", label: "localStorage" },
-];
-
-const childOrigin = new URL(
-  params.get("childOrigin") || "https://test-website-b.pages.dev"
-).origin;
-
-let token = params.get("token") || crypto.randomUUID();
-let baselines = parseBaselines(params.get("baselines"));
-
-document.getElementById("top-origin").textContent = location.origin;
-document.getElementById("child-origin").textContent = childOrigin;
-document.getElementById("token").textContent = token;
-
-const out = document.getElementById("out");
-const summary = document.getElementById("summary");
-const phaseEl = document.getElementById("phase");
-const frame = document.getElementById("child");
-const restartInstructions = document.getElementById("restart-instructions");
-
-const frameReady = new Promise((resolve) => {
-  frame.addEventListener("load", resolve, { once: true });
-});
-
-const frameUrl = new URL(`${TEST_PATH}frame.html`, childOrigin);
-frameUrl.searchParams.set("parentOrigin", location.origin);
-frame.src = frameUrl.href;
-
-function parseBaselines(value) {
-  if (!value) return {};
-
-  try {
-    return JSON.parse(value);
-  } catch {
-    return {};
-  }
-}
-
-function log(value) {
-  out.textContent = typeof value === "string"
-    ? value
-    : JSON.stringify(value, null, 2);
-}
-
-async function callFrame(cmd, payload = {}) {
-  await frameReady;
-
-  const id = crypto.randomUUID();
-
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      window.removeEventListener("message", onMessage);
-      reject(new Error(`Timed out waiting for ${cmd}`));
-    }, 12000);
-
-    function onMessage(event) {
-      if (event.origin !== childOrigin) return;
-      if (!event.data || event.data.id !== id) return;
-
-      clearTimeout(timeout);
-      window.removeEventListener("message", onMessage);
-
-      if (event.data.ok) {
-        resolve(event.data.result);
-      } else {
-        reject(new Error(event.data.error || `Frame command failed: ${cmd}`));
-      }
-    }
-
-    window.addEventListener("message", onMessage);
-    frame.contentWindow.postMessage({ id, cmd, ...payload }, childOrigin);
-  });
-}
-
-function valueOf(cell) {
-  if (!cell) return undefined;
-  if (cell.ok) return cell.value;
-  return undefined;
-}
-
-function errorOf(cell) {
-  return cell && !cell.ok ? cell.error : "";
-}
-
-function hasBaseline(value) {
-  return value !== undefined && value !== null && value !== "";
-}
-
-function isNoValue(value) {
-  return value === null || value === undefined || value === "";
-}
-
-function isCleanupPhase(phase) {
-  return phase === "after-close" || phase === "after-restart";
-}
-
-function cleanupPhrase(phase) {
-  if (phase === "after-restart") return "after browser restart";
-  return "after first-party site went away";
-}
-
-function buildBaselines(writeResult) {
-  const next = {};
-
-  for (const test of TESTS) {
-    const value = valueOf(writeResult[test.key]);
-
-    if (hasBaseline(value)) {
-      next[test.key] = value;
-    }
-  }
-
-  return next;
-}
-
-function classify(test, cell, phase) {
-  const baseline = baselines[test.key];
-  const value = valueOf(cell);
-  const error = errorOf(cell);
-
-  if (phase === "manual-read") {
-    if (!cell || !cell.ok) {
-      return {
-        label: test.label,
-        cssClass: "fail",
-        verdict: "ERROR",
-        detail: error,
-      };
-    }
-
-    if (isNoValue(value)) {
-      return {
-        label: test.label,
-        cssClass: "absent",
-        verdict: "NO VALUE PRESENT",
-        detail: value,
-      };
-    }
-
-    return {
-      label: test.label,
-      cssClass: "warn",
-      verdict: "VALUE PRESENT",
-      detail: value,
-    };
-  }
-
-  if (!hasBaseline(baseline)) {
-    return {
-      label: test.label,
-      cssClass: "warn",
-      verdict: "INCONCLUSIVE: no successful write baseline",
-      detail: cell && cell.ok ? value : error,
-    };
-  }
-
-  if (phase === "same-session") {
-    if (cell && cell.ok && value === baseline) {
-      return {
-        label: test.label,
-        cssClass: "pass",
-        verdict: "PASS: value works in-session",
-        detail: value,
-      };
-    }
-
-    if (cell && cell.ok) {
-      return {
-        label: test.label,
-        cssClass: "warn",
-        verdict: "INCONCLUSIVE: value was not reused in-session",
-        detail: value,
-      };
-    }
-
-    return {
-      label: test.label,
-      cssClass: "warn",
-      verdict: "INCONCLUSIVE: unavailable or blocked in-session",
-      detail: error,
-    };
-  }
-
-  if (isCleanupPhase(phase)) {
-    if (cell && cell.ok && value === baseline) {
-      return {
-        label: test.label,
-        cssClass: "fail",
-        verdict: `FAIL: value survived ${cleanupPhrase(phase)}`,
-        detail: value,
-      };
-    }
-
-    if (cell && cell.ok) {
-      return {
-        label: test.label,
-        cssClass: "pass",
-        verdict: `PASS: old value was not reused ${cleanupPhrase(phase)}`,
-        detail: value,
-      };
-    }
-
-    return {
-      label: test.label,
-      cssClass: "pass",
-      verdict: `PASS: old value was not readable ${cleanupPhrase(phase)}`,
-      detail: error,
-    };
-  }
-
-  return {
-    label: test.label,
-    cssClass: "warn",
-    verdict: "OBSERVED",
-    detail: value,
-  };
-}
-
-function renderComparison(result, phase) {
-  const rows = TESTS.map((test) => classify(test, result[test.key], phase));
-
-  const phaseLabel = {
-    "same-session": "Same-session phase: values should be present.",
-    "after-close": "After-close phase: values should be absent or changed.",
-    "after-restart": "After-restart phase: values should be absent or changed.",
-    "manual-read": "Manual read: observed values only.",
-  }[phase] || "Observed values.";
-
-  phaseEl.textContent = phaseLabel;
-
-  summary.innerHTML = `
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ephemeral Third-Party Storage Clearing</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    iframe { width: 100%; height: 70px; border: 1px solid var(--line); border-radius: 8px; }
+    .status input { width: 100%; box-sizing: border-box; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Ephemeral Third-Party Storage Clearing</h1>
+
+  <div class="card">
+    <p>An iframe from <code id="child-origin"></code> writes an ID to each storage API. Brave should clear it 30 s after this site's last tab closes, and when Brave quits (<a href="https://brave.com/privacy-updates/7-ephemeral-storage/">Brave blog</a>).</p>
+    <p>
+      <button id="write">Write ID</button>
+      <button id="close">Test tab close</button>
+      <button id="restart">Test restart</button>
+      <button id="clear">Clear</button>
+    </p>
+    <div class="status" id="status"></div>
     <table>
-      <thead>
-        <tr>
-          <th>Test</th>
-          <th>Verdict</th>
-          <th>Observed detail</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rows.map((row) => `
-          <tr>
-            <td>${escapeHtml(row.label)}</td>
-            <td class="${row.cssClass}">${escapeHtml(row.verdict)}</td>
-            <td><code>${escapeHtml(formatDetail(row.detail))}</code></td>
-          </tr>
-        `).join("")}
-      </tbody>
+      <thead><tr><th>Storage</th><th>Result</th></tr></thead>
+      <tbody id="results"></tbody>
     </table>
-  `;
+  </div>
 
-  log({ phase, token, baselines, result, interpreted: rows });
-}
+  <iframe id="child"></iframe>
 
-function formatDetail(value) {
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
+  <script>
+    const TEST_PATH = '/ephemeral-3p-clearing/';
+    const STORES = {
+      cacheStorage: 'Cache API',
+      cookieHTTP: 'cookie (HTTP)',
+      cookieJS: 'cookie (JS)',
+      cookieStore: 'CookieStore',
+      indexedDB: 'IndexedDB',
+      localStorage: 'localStorage',
+    };
+    const PHASES = { 'after-close': 'After tab close', 'after-restart': 'After restart' };
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
+    const params = new URLSearchParams(location.search);
+    const childOrigin = new URL(params.get('childOrigin') || 'https://test-website-b.pages.dev').origin;
+    let token = params.get('token');
+    let baselines = {};
+    try { baselines = JSON.parse(params.get('baselines') || '{}'); } catch {}
 
-function makeReturnUrl(phase) {
-  const returnUrl = new URL(TEST_PATH, location.origin);
-  returnUrl.searchParams.set("phase", phase);
-  returnUrl.searchParams.set("token", token);
-  returnUrl.searchParams.set("childOrigin", childOrigin);
-  returnUrl.searchParams.set("baselines", JSON.stringify(baselines));
-  return returnUrl;
-}
+    const $ = (id) => document.getElementById(id);
+    $('child-origin').textContent = childOrigin;
 
-async function writeAndRead() {
-  phaseEl.textContent = "Writing third-party state...";
-  summary.textContent = "";
-  restartInstructions.innerHTML = "";
+    const frame = $('child');
+    const ready = new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    frame.src = childOrigin + TEST_PATH + 'frame.html?parentOrigin=' + encodeURIComponent(location.origin);
 
-  const writeResult = await callFrame("write", { token });
-  baselines = buildBaselines(writeResult);
+    function callFrame(cmd, value) {
+      return ready.then(() => new Promise((resolve, reject) => {
+        const id = crypto.randomUUID();
+        const timeout = setTimeout(() => reject(new Error('Frame timed out')), 12000);
+        addEventListener('message', function onMessage(e) {
+          if (e.origin !== childOrigin || e.data?.id !== id) return;
+          removeEventListener('message', onMessage);
+          clearTimeout(timeout);
+          e.data.ok ? resolve(e.data.result) : reject(new Error(e.data.error));
+        });
+        frame.contentWindow.postMessage({ id, cmd, token: value }, childOrigin);
+      }));
+    }
 
-  const readResult = await callFrame("read", { token });
-  renderComparison(readResult, "same-session");
+    function setStatus(text) {
+      $('status').textContent = text;
+    }
 
-  return { writeResult, readResult };
-}
+    function show(result, phase) {
+      $('results').replaceChildren(...Object.entries(STORES).map(([key, label]) => {
+        const cell = result[key];
+        let text, cls;
+        if (!cell || !cell.ok) [text, cls] = [cell?.error || 'Error: no result', 'warn'];
+        else if (!baselines[key]) [text, cls] = ['Not written', 'warn'];
+        else if (!phase) [text, cls] = cell.value === baselines[key] ? ['Written', 'muted'] : ['Not readable', 'warn'];
+        else if (cell.value === baselines[key]) [text, cls] = ['FAIL: survived', 'bad'];
+        else [text, cls] = ['PASS: cleared', 'ok'];
 
-async function bounceAwayAndReturn() {
-  if (Object.keys(baselines).length === 0) {
-    await writeAndRead();
-  }
+        const row = document.createElement('tr');
+        row.append(document.createElement('td'), document.createElement('td'));
+        row.cells[0].textContent = label;
+        row.cells[1].textContent = text;
+        row.cells[1].className = cls;
+        return row;
+      }));
+    }
 
-  const returnUrl = makeReturnUrl("after-close");
-  const bounceUrl = new URL(`${TEST_PATH}bounce-back.html`, childOrigin);
-  bounceUrl.searchParams.set("to", returnUrl.href);
-  bounceUrl.searchParams.set("ms", "45000");
+    async function write() {
+      token = crypto.randomUUID();
+      const result = await callFrame('write', token);
+      baselines = {};
+      for (const key in STORES) {
+        if (result[key]?.ok && result[key].value === token) baselines[key] = token;
+      }
+      show(await callFrame('read'), null);
+    }
 
-  location.href = bounceUrl.href;
-}
+    function returnUrl(phase) {
+      const url = new URL(TEST_PATH, location.origin);
+      url.searchParams.set('phase', phase);
+      url.searchParams.set('token', token);
+      url.searchParams.set('childOrigin', childOrigin);
+      url.searchParams.set('baselines', JSON.stringify(baselines));
+      return url.href;
+    }
 
-async function prepareRestartTest() {
-  if (Object.keys(baselines).length === 0) {
-    await writeAndRead();
-  }
+    function guard(fn) {
+      return () => fn().catch((e) => setStatus('Error: ' + e.message));
+    }
 
-  const restartUrl = makeReturnUrl("after-restart").href;
+    $('write').onclick = guard(async () => {
+      await write();
+      setStatus('');
+    });
 
-  restartInstructions.innerHTML = `
-    <section class="box">
-      <h2>Manual browser-restart test</h2>
-      <ol>
-        <li>Copy this URL.</li>
-        <li>Quit the browser completely.</li>
-        <li>Reopen the browser directly to this URL.</li>
-      </ol>
-      <input readonly value="${escapeHtml(restartUrl)}">
-      <p>
-        <a href="${escapeHtml(restartUrl)}">Open after restart URL</a>
-      </p>
-    </section>
-  `;
+    $('close').onclick = guard(async () => {
+      await write();
+      const bounce = new URL(TEST_PATH + 'bounce-back.html', childOrigin);
+      bounce.searchParams.set('to', returnUrl('after-close'));
+      bounce.searchParams.set('ms', '45000');
+      location.href = bounce.href;
+    });
 
-  log({ restartUrl, token, baselines });
-}
+    $('restart').onclick = guard(async () => {
+      await write();
+      const url = returnUrl('after-restart');
+      // A restored tab reopens this URL and shows the result.
+      history.replaceState(null, '', url);
+      const input = document.createElement('input');
+      input.readOnly = true;
+      input.value = url;
+      setStatus('Now quit Brave and relaunch. This tab reopens with the result. If it doesn\'t, open:');
+      $('status').append(input);
+    });
 
-async function readOnly(phase = "manual-read") {
-  const result = await callFrame("read", { token });
-  renderComparison(result, phase);
-}
+    $('clear').onclick = guard(async () => {
+      await callFrame('clear');
+      token = null;
+      baselines = {};
+      $('results').replaceChildren();
+      setStatus('Cleared.');
+    });
 
-document.getElementById("write-read").onclick = () => {
-  writeAndRead().catch((e) => log(e.stack || e.message));
-};
-
-document.getElementById("bounce").onclick = () => {
-  bounceAwayAndReturn().catch((e) => log(e.stack || e.message));
-};
-
-document.getElementById("restart").onclick = () => {
-  prepareRestartTest().catch((e) => log(e.stack || e.message));
-};
-
-document.getElementById("read-only").onclick = () => {
-  readOnly().catch((e) => log(e.stack || e.message));
-};
-
-document.getElementById("clear").onclick = async () => {
-  const result = await callFrame("clear", {});
-  phaseEl.textContent = "Clear command sent to third-party frame.";
-  summary.textContent = "";
-  restartInstructions.innerHTML = "";
-  baselines = {};
-  log(result);
-};
-
-const phase = params.get("phase");
-
-if (phase === "after-close" || phase === "after-restart") {
-  readOnly(phase).catch((e) => log(e.stack || e.message));
-}
-</script>
+    const phase = params.get('phase');
+    if (PHASES[phase]) {
+      setStatus(PHASES[phase] + ':');
+      guard(async () => show(await callFrame('read'), phase))();
+    }
+  </script>
+</body>
+</html>
