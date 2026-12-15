@@ -1,0 +1,5 @@
+{
+  "title": "Debounce Omnibox URL Spoof",
+  "description": "Debounce re-issues a browser-initiated navigation (Reload) as browser-initiated, to the URL the redirect carried, so the address bar shows an attacker-chosen https URL over the attacker's still-running page.",
+  "added": "2026-12-15"
+}

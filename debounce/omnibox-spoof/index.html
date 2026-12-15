@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Debounce Omnibox Spoof</title>
+</head>
+<body>
+  <h1>Debounce omnibox spoof</h1>
+  <div class="card">
+    <p>Reload this page once. The address bar shows <code>https://account.brave.com:444/</code> while this page stays.</p>
+    <p>Live tick: <span id="tick">0</span></p>
+  </div>
+  <script>
+    let t = 0;
+    setInterval(() => { document.getElementById('tick').textContent = ++t; }, 100);
+  </script>
+</body>
+</html>
