@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Prefetch Cookies: Site A</title>
+</head>
+<body>
+  <div class="card">
+    <h1>Site A prefetches a document on site B</h1>
+
+    <p class="small muted">
+      This page asks the browser to prefetch
+      <code>https://test-website-b.pages.dev/prefetch-cookies/t?from=A</code>.
+      That document belongs to another site, so with third-party cookies blocked
+      the browser should neither send a cookie with it nor store one from it.
+      The 1x1 image from the same host is a control for a normal third-party request.
+    </p>
+
+    <p>
+      Nothing is displayed here. Wait a few seconds, then open the
+      <a href="https://test-website-b.pages.dev/prefetch-cookies/" target="_blank" rel="noopener">tracker page on site B</a>.
+      Reload this page to make the browser send the prefetch again.
+    </p>
+
+    <link rel="prefetch" as="document" href="https://test-website-b.pages.dev/prefetch-cookies/t?from=A">
+    <img src="https://test-website-b.pages.dev/prefetch-cookies/t?from=A&kind=img" width="1" height="1" alt="">
+  </div>
+</body>
+</html>

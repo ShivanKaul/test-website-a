@@ -1,0 +1,5 @@
+{
+  "title": "Prefetch Cookies",
+  "description": "Site A prefetches a document on site B. Open site B's Prefetch Cookies page afterwards to see what was stored.",
+  "added": "2026-12-18"
+}
