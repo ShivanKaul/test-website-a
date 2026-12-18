@@ -1,0 +1,5 @@
+{
+  "title": "Reading a Shields Replacement Response Cross-Origin",
+  "description": "Reports the response type a page gets for a cross-origin redirect that Shields replaces.",
+  "added": "2026-12-18"
+}

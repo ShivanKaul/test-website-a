@@ -1,0 +1,5 @@
+{
+  "title": "Third-Party Cookies After Tracking-Parameter Removal",
+  "description": "Reports which cookies another site receives when the request URL contains a tracking parameter.",
+  "added": "2026-12-18"
+}

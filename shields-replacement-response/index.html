@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Reading a Shields replacement response cross-origin</title>
+</head>
+<body>
+  <h1>Reading a Shields replacement response cross-origin</h1>
+  <p>Site A: <code>test-website-a.pages.dev</code></p>
+
+  <div class="card">
+    <h2>What this tests</h2>
+    <p>This page makes a <code>fetch()</code> request with <code>mode: 'no-cors'</code> to
+    <code>another site</code>, which redirects to a URL that carries a random token.
+    The page then reports the response type and whether it can see that URL.</p>
+    <p>Each test is paired with a control that differs by one character.</p>
+    <p>To trigger a replacement, this page must be served from a hostname whose
+    ad-block domain hash collides with the <code>domain=</code> entry of an
+    <code>xhr</code> replacement filter (for example <code>spiegel.de</code>).</p>
+  </div>
+
+  <div class="card">
+    <h2>Results</h2>
+    <table id="results">
+      <thead><tr><th>Request</th><th>Response</th><th>Redirect URL</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="summary">Running.</p>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const TARGET = (params.get('target') || 'https://test-website-b.pages.dev').replace(/\/$/, '');
+    const results = (window.__results = { done: false, rows: {} });
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const random = () => Math.random().toString(36).slice(2);
+
+    function add(label) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td><code>pending</code></td><td></td>';
+      tr.cells[0].textContent = label;
+      document.querySelector('#results tbody').append(tr);
+      results.rows[label] = {};
+      return (response, url) => {
+        tr.cells[1].firstChild.textContent = response;
+        tr.cells[2].textContent = url;
+        Object.assign(results.rows[label], { response, url });
+      };
+    }
+
+    async function probe(state) {
+      // Dashes are percent-encoded on the way out, so the first request does not
+      // match a filter. The other site echoes them back as plain dashes.
+      const url = `${TARGET}/cross-origin/redirect?mode=query&state=` +
+        encodeURIComponent(state + random()).replace(/-/g, '%2D');
+      try {
+        const response = await fetch(url, { mode: 'no-cors', credentials: 'omit', cache: 'no-store' });
+        const visible = response.url && new URL(response.url).searchParams.get('token');
+        return { response: `${response.type} ${response.status}`, url: visible ? 'visible, token readable' : 'not visible' };
+      } catch (error) {
+        return { response: 'request blocked', url: 'not visible' };
+      }
+    }
+
+    async function run() {
+      await wait(500);
+      const control = add('control (one character changed)');
+      const test = add('filter text from default list');
+      // The result can vary between requests, so the test is repeated.
+      for (let attempt = 1; attempt <= 8; attempt++) {
+        control(...Object.values(await probe('x-300x251_y')));
+        const result = await probe('x-300x250_y');
+        test(result.response + (attempt > 1 ? ` (try ${attempt})` : ''), result.url);
+        if (result.url !== 'not visible') break;
+        await wait(300);
+      }
+      document.getElementById('summary').textContent = 'Done.';
+      results.done = true;
+      document.title = 'Complete';
+    }
+    run();
+  </script>
+</body>
+</html>

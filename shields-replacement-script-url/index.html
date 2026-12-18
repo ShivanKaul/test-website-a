@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>URL of a Shields replacement script in timing data</title>
+</head>
+<body>
+  <h1>URL of a Shields replacement script in timing data</h1>
+  <p>Site A: <code>test-website-a.pages.dev</code></p>
+
+  <div class="card">
+    <h2>What this tests</h2>
+    <p>This page loads a script from <code>another site</code>, which redirects to a
+    URL that carries a random token after <code>#</code>. The page then looks for
+    that URL in the long animation frame timing entries and reports whether the
+    token is readable.</p>
+    <p>Each test is paired with a control that differs by one character.</p>
+    <p>To trigger a replacement, this page must be served from a hostname whose
+    ad-block domain hash collides with the <code>domain=</code> entry of a script
+    replacement filter (for example <code>read.amazon.*</code>). Keep this tab visible.</p>
+  </div>
+
+  <div class="card">
+    <h2>Results</h2>
+    <table id="results">
+      <thead><tr><th>Request</th><th>Script</th><th>Script URL</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="summary">Running.</p>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const TARGET = (params.get('target') || 'https://test-website-b.pages.dev').replace(/\/$/, '');
+    const results = (window.__results = { done: false, rows: {} });
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const random = () => Math.random().toString(36).slice(2);
+
+    // Both the real callback script and one common Shields replacement assign this
+    // property. The pause makes the script show up in a long animation frame.
+    let ran = false;
+    Object.defineProperty(window, 'isAdBlockActive', {
+      set() {
+        ran = true;
+        const end = performance.now() + 96;
+        while (performance.now() < end) Math.random();
+      },
+    });
+
+    function add(label) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td></td><td></td>';
+      tr.cells[0].textContent = label;
+      document.querySelector('#results tbody').append(tr);
+      return (script, url) => {
+        tr.cells[1].textContent = script;
+        tr.cells[2].textContent = url;
+        results.rows[label] = { script, url };
+      };
+    }
+
+    async function probe(state) {
+      let source = null;
+      const inspect = (entries) => {
+        for (const entry of entries)
+          for (const script of entry.scripts || [])
+            if (script.invokerType === 'classic-script' && script.sourceURL) source = script.sourceURL;
+      };
+      const observer = new PerformanceObserver((list) => inspect(list.getEntries()));
+      observer.observe({ type: 'long-animation-frame' });
+      ran = false;
+      await new Promise((resolve) => {
+        const script = document.createElement('script');
+        script.src = `${TARGET}/cross-origin/redirect?state=` + encodeURIComponent(state + random()).replace(/-/g, '%2D');
+        script.onload = script.onerror = () => { script.remove(); resolve(); };
+        document.head.append(script);
+      });
+      await wait(700);
+      inspect(observer.takeRecords());
+      observer.disconnect();
+      const hash = source && source.includes('#') ? source.slice(source.indexOf('#') + 1) : '';
+      const readable = !!new URLSearchParams(hash).get('token');
+      return { script: ran ? 'ran' : 'did not run', url: readable ? 'visible, token readable' : 'not visible' };
+    }
+
+    async function run() {
+      await wait(500);
+      add('control (one character changed)')(...Object.values(await probe('x-300x251_y')));
+      add('filter text from default list')(...Object.values(await probe('x-300x250_y')));
+      document.getElementById('summary').textContent = 'Done.';
+      results.done = true;
+      document.title = 'Complete';
+    }
+    run();
+  </script>
+</body>
+</html>

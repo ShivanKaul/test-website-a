@@ -1,0 +1,5 @@
+{
+  "title": "Site-Restricted Replacement Filter on Another Hostname",
+  "description": "Reports whether a site-restricted replacement filter applies to a request from another hostname.",
+  "added": "2026-12-18"
+}
