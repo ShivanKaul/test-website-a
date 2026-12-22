@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Credentialless Iframe Isolation</title>
+  <style>
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; }
+    th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+    td code { word-break: break-all; }
+    .leak { color: #c0392b; font-weight: 600; }
+    .ok { color: #1e8449; font-weight: 600; }
+    iframe { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Credentialless iframe isolation</h1>
+
+    <p class="small muted">
+      Expected: both credentialless iframes see no cookies or storage, with or
+      without <em>Forget me when I close this site</em>.
+    </p>
+
+    <ol class="small">
+      <li>Load this page.</li>
+      <li>Turn on <em>Forget me when I close this site</em> in Shields.</li>
+      <li>Close the tab and open the page in a new tab.</li>
+    </ol>
+
+    <p class="small">crossOriginIsolated: <code id="coi"></code> &middot; site B: <code id="borigin"></code></p>
+
+    <table>
+      <thead>
+        <tr><th>Probe</th><th>window.credentialless</th><th>localStorage</th>
+          <th>document.cookie</th><th>Cookie request header</th><th>BroadcastChannel</th><th>Result</th></tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="7">Running&hellip;</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    // ?b= points the test at another site B origin, for running locally.
+    const B = new URLSearchParams(location.search).get('b') || 'https://test-website-b.pages.dev';
+    document.getElementById('coi').textContent = String(window.crossOriginIsolated);
+    document.getElementById('borigin').textContent = B;
+
+    function waitFor(type) {
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          removeEventListener('message', onMessage);
+          resolve({ timeout: true });
+        }, 4000);
+        function onMessage(e) {
+          if (!e.data || e.data.type !== type) return;
+          clearTimeout(timer);
+          removeEventListener('message', onMessage);
+          resolve(e.data);
+        }
+        addEventListener('message', onMessage);
+      });
+    }
+
+    function frame(src, credentialless) {
+      const f = document.createElement('iframe');
+      f.credentialless = credentialless;
+      f.src = src;
+      document.body.appendChild(f);
+    }
+
+    function cell(value) {
+      const td = document.createElement('td');
+      if (value === null || value === undefined || value === '') {
+        td.innerHTML = '<span class="muted">(none)</span>';
+      } else {
+        const code = document.createElement('code');
+        code.textContent = String(value);
+        td.appendChild(code);
+      }
+      return td;
+    }
+
+    function row(label, r) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('td');
+      th.textContent = label;
+      tr.appendChild(th);
+      if (r.timeout) {
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.textContent = 'No answer from the iframe.';
+        tr.appendChild(td);
+        return tr;
+      }
+      for (const v of [r.credentialless, r.localStorage, r.documentCookie, r.cookieHeader, r.broadcastChannel]) {
+        tr.appendChild(cell(v));
+      }
+      const leaked = r.localStorage || r.documentCookie || r.cookieHeader || r.broadcastChannel;
+      const td = document.createElement('td');
+      td.innerHTML = leaked ? '<span class="leak">leak</span>' : '<span class="ok">isolated</span>';
+      tr.appendChild(td);
+      return tr;
+    }
+
+    (async () => {
+      // First-party secrets. The HttpOnly cookie cl_1p_httponly comes from the
+      // response that served this page.
+      localStorage.setItem('cl_secret_1p', 'TOP_1P_SECRET');
+      document.cookie = 'cl_1p_js=TOP_1P_JS_COOKIE; Path=/; SameSite=Lax';
+      const bc = new BroadcastChannel('cl_bc_1p');
+      bc.onmessage = (e) => { if (e.data === 'PING') bc.postMessage('PONG_FROM_TOP'); };
+
+      const sameOrigin = waitFor('cl-probe');
+      frame('/credentialless-iframe/probe?k=1p', true);
+      const r1 = await sameOrigin;
+
+      // A normal (credentialed) site B iframe stores its own secrets.
+      const seeded = waitFor('cl-seeded');
+      frame(B + '/credentialless-iframe/seed', false);
+      const seed = await seeded;
+
+      const crossSite = waitFor('cl-probe');
+      frame(B + '/credentialless-iframe/probe?k=3p', true);
+      const r3 = await crossSite;
+
+      const rows = document.getElementById('rows');
+      rows.textContent = '';
+      rows.appendChild(row('Same-origin credentialless', r1));
+      if (seed.timeout) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td colspan="7">The site B iframe did not load.</td>';
+        rows.appendChild(tr);
+      }
+      rows.appendChild(row('Site B credentialless', r3));
+    })();
+  </script>
+</body>
+</html>
