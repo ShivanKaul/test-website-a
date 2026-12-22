@@ -1,5 +1,5 @@
 {
   "title": "Credentialless Iframe Isolation",
-  "description": "Checks that <iframe credentialless> sees no cookies or storage, including with Forget me when I close this site on.",
+  "description": "Checks that <iframe credentialless> sees no cookies or storage, including with Always delete site data on.",
   "added": "2026-12-23"
 }
