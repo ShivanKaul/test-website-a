@@ -1,0 +1,5 @@
+{
+  "title": "Redirect State After Tracking-Parameter Removal",
+  "description": "Checks whether a request that leaves this site and is redirected back with a tracking parameter still counts as cross-site.",
+  "added": "2026-12-23"
+}
