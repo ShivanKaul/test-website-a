@@ -9,35 +9,34 @@
   <div class="card">
     <h2>What this tests</h2>
     <p>Each request leaves this site for <a id="b-link">another site</a>, which
-    redirects it straight back here. A request that went through another site
-    should still count as cross-site when it returns. It should carry no
-    <code>SameSite=Strict</code> cookie and no <code>Sec-Fetch-Site: same-origin</code>,
-    and this page should not be able to read a CORS response from it.</p>
-    <p>Every request runs twice: once as a plain redirect, and once with
-    <code>&amp;fbclid=1</code> added to the redirect target. Brave removes
-    <code>fbclid</code>. The two runs should give the same result.</p>
-    <p>This page first sets two HttpOnly cookies on this site:
-    <code>qf_strict</code> (SameSite=Strict) and <code>qf_lax</code> (SameSite=Lax).</p>
+    redirects it straight back here. It runs twice: once as a plain redirect, and
+    once with <code>&amp;fbclid=1</code> added to the redirect, which Brave removes.</p>
+    <p>Removing the parameter shouldn't change anything. A request that went
+    through another site is still cross-site when it comes back. It should not
+    carry this site's <code>SameSite=Strict</code> cookie (<code>qf_strict</code>),
+    should not say <code>Sec-Fetch-Site: same-origin</code>, and this page should
+    not be able to read a response it couldn't read before.</p>
+    <p><strong>Expected:</strong> every row says Pass.</p>
+    <p id="summary" class="verdict">Running.</p>
   </div>
 
   <div class="card">
-    <h2>Results</h2>
+    <h2>Requests from this page</h2>
     <table id="results">
-      <thead><tr><th>Request</th><th>Plain redirect</th><th>With fbclid</th></tr></thead>
+      <thead><tr><th>Request</th><th>Plain redirect</th><th>With fbclid</th><th>Result</th></tr></thead>
       <tbody></tbody>
     </table>
-    <p id="summary">Running.</p>
   </div>
 
   <div class="card">
     <h2>Top-level navigation</h2>
-    <p>Click each link. It opens a new tab, goes through the other site and comes
-    back here. The result is copied into the table below.</p>
+    <p>Click both links. Each opens a new tab that goes through the other site and
+    comes back here. The result appears below once both tabs have loaded.</p>
     <p><a id="nav-plain" target="_blank" rel="opener">Plain redirect</a> ·
        <a id="nav-filtered" target="_blank" rel="opener">With fbclid</a></p>
     <table id="nav-results">
-      <thead><tr><th>Link</th><th>What the request carried</th></tr></thead>
-      <tbody></tbody>
+      <thead><tr><th>Request</th><th>Plain redirect</th><th>With fbclid</th><th>Result</th></tr></thead>
+      <tbody><tr><td>link, A → B → A</td><td>not clicked</td><td>not clicked</td><td>-</td></tr></tbody>
     </table>
   </div>
 
@@ -57,9 +56,45 @@
     const via = (to, filtered) =>
       `${B}/query-filter-redirect-taint/r?to=${encodeURIComponent(to)}${filtered ? '&filtered=1' : ''}`;
 
-    const describe = (seen) => seen
-      ? `cookies: ${seen.cookies.join(', ') || 'none'}; Sec-Fetch-Site: ${seen.secFetchSite}; Origin: ${seen.origin ?? '(none)'}`
-      : 'no result';
+    // An outcome is { label, readable, seen }. `seen` is what the server
+    // received; it is null when the page could not read the response.
+    const describe = (o) => {
+      if (!o.seen) return o.label;
+      const s = o.seen;
+      return `${o.label}; cookies: ${s.cookies.join(', ') || 'none'}; ` +
+        `Sec-Fetch-Site: ${s.secFetchSite}; Origin: ${s.origin ?? '(none)'}`;
+    };
+
+    // Lists what the fbclid run did that the plain run did not.
+    function differences(plain, filtered) {
+      const out = [];
+      if (filtered.readable && !plain.readable) {
+        out.push(`the page can read the response (plain: ${plain.label})`);
+      }
+      const p = plain.seen, f = filtered.seen;
+      if (f) {
+        const extra = f.cookies.filter((c) => !(p ? p.cookies : []).includes(c));
+        if (extra.length) out.push(`sends ${extra.join(', ')}`);
+        if (p && f.secFetchSite !== p.secFetchSite) {
+          out.push(`Sec-Fetch-Site is ${f.secFetchSite} instead of ${p.secFetchSite}`);
+        } else if (!p && f.secFetchSite === 'same-origin') {
+          out.push('Sec-Fetch-Site is same-origin');
+        }
+        if (p && f.origin !== p.origin) {
+          out.push(`Origin is ${f.origin ?? '(none)'} instead of ${p.origin ?? '(none)'}`);
+        } else if (!p && f.origin && f.origin !== 'null') {
+          out.push(`Origin is ${f.origin} instead of null`);
+        }
+      }
+      return out;
+    }
+
+    function verdictCell(td, plain, filtered) {
+      const diff = differences(plain, filtered);
+      td.textContent = diff.length ? `Fail: ${diff.join('; ')}` : 'Pass';
+      td.className = diff.length ? 'bad' : 'ok';
+      return diff.length === 0;
+    }
 
     async function probe(url, init) {
       try {
@@ -67,13 +102,9 @@
         const text = await response.text();
         let seen = null;
         try { seen = JSON.parse(text); } catch {}
-        return {
-          text: `${response.status} ${response.type}` + (seen ? `; ${describe(seen)}` : ''),
-          readable: response.type !== 'opaque',
-          seen,
-        };
+        return { label: `${response.status} ${response.type}`, readable: response.type !== 'opaque', seen };
       } catch (e) {
-        return { text: `blocked (${e.name})`, readable: false, seen: null };
+        return { label: `blocked (${e.name})`, readable: false, seen: null };
       }
     }
 
@@ -83,7 +114,7 @@
         f.onload = () => {
           let seen = null;
           try { seen = f.contentWindow.__seen; } catch {}
-          resolve({ text: describe(seen), seen });
+          resolve({ label: 'loaded', readable: false, seen });
         };
         f.src = url;
         document.getElementById('frames').append(f);
@@ -100,29 +131,43 @@
         (f, id) => probe(via(`${C}${WHOAMI}?id=${id}&allow=${encodeURIComponent(A)}`, f))]);
     }
 
-    function row(table, cells) {
+    let failed = 0, total = 0;
+    function updateSummary(final) {
+      const el = document.getElementById('summary');
+      if (failed) {
+        el.textContent = `Fail: ${failed} of ${total} requests changed when fbclid was removed.`;
+        el.className = 'verdict bad';
+      } else {
+        el.textContent = final ? `Pass: all ${total} requests behaved the same.` : `Pass so far (${total} requests).`;
+        el.className = 'verdict ok';
+      }
+    }
+
+    function row(tbody, label, plain, filtered) {
       const tr = document.createElement('tr');
-      for (const text of cells) {
+      for (const text of [label, describe(plain), describe(filtered), '']) {
         const td = document.createElement('td');
         td.textContent = text;
         tr.append(td);
       }
-      document.querySelector(`#${table} tbody`).append(tr);
+      const pass = verdictCell(tr.cells[3], plain, filtered);
+      tbody.append(tr);
+      return pass;
     }
 
     async function run() {
       await fetch('/query-filter-redirect-taint/login');
-      let differ = 0;
+      const tbody = document.querySelector('#results tbody');
       for (const [index, [label, test]] of CASES.entries()) {
         const plain = await test(false, `${index}-plain`);
         const filtered = await test(true, `${index}-filtered`);
-        row('results', [label, plain.text, filtered.text]);
-        results.rows[label] = { plain: plain.text, filtered: filtered.text };
-        if (plain.text.replace(/id=\S+/g, '') !== filtered.text.replace(/id=\S+/g, '')) differ++;
+        const pass = row(tbody, label, plain, filtered);
+        results.rows[label] = { plain: describe(plain), filtered: describe(filtered), pass };
+        total++;
+        if (!pass) failed++;
+        updateSummary(false);
       }
-      document.getElementById('summary').textContent = differ
-        ? `${differ} of ${CASES.length} requests behaved differently when fbclid was removed.`
-        : 'All requests behaved the same with and without fbclid.';
+      updateSummary(true);
       results.done = true;
       document.title = 'Complete';
     }
@@ -130,9 +175,19 @@
     document.getElementById('nav-plain').href = via(`${A}${WHOAMI}?view=html&id=nav-plain`, false);
     document.getElementById('nav-filtered').href = via(`${A}${WHOAMI}?view=html&id=nav-filtered`, true);
     window.addEventListener('message', (e) => {
-      if (e.origin !== A || !e.data || !e.data.id) return;
-      results.nav[e.data.id] = describe(e.data.seen);
-      row('nav-results', [e.data.id === 'nav-plain' ? 'Plain redirect' : 'With fbclid', describe(e.data.seen)]);
+      if (e.origin !== A || !e.data || !/^nav-(plain|filtered)$/.test(e.data.id)) return;
+      results.nav[e.data.id] = { label: 'loaded', readable: false, seen: e.data.seen };
+      const tr = document.querySelector('#nav-results tbody tr');
+      if (e.data.id === 'nav-plain') tr.cells[1].textContent = describe(results.nav[e.data.id]);
+      else tr.cells[2].textContent = describe(results.nav[e.data.id]);
+      const { 'nav-plain': plain, 'nav-filtered': filtered } = results.nav;
+      if (plain && filtered && !results.nav.counted) {
+        results.nav.counted = true;
+        results.nav.pass = verdictCell(tr.cells[3], plain, filtered);
+        total++;
+        if (!results.nav.pass) failed++;
+        updateSummary(results.done);
+      }
     });
 
     run();
