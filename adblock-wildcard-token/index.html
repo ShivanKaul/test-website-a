@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Ad-Block Filter With a Leading Wildcard</title>
+  <style>
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; }
+    th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+    .fail { color: #c0392b; font-weight: 600; }
+    .ok { color: #1e8449; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Ad-block filter with a leading wildcard</h1>
+
+    <p class="small muted">
+      Expected: the filter <code>*wcbucket.js</code> blocks both scripts.
+    </p>
+
+    <ol class="small">
+      <li>In <code>brave://settings/shields/filters</code>, add the custom filter <code>*wcbucket.js</code>.</li>
+      <li>Reload this page.</li>
+    </ol>
+
+    <table>
+      <thead><tr><th>Script</th><th>Result</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="2">Running&hellip;</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    // ?b= points the test at another site B origin, for running locally.
+    const B = new URLSearchParams(location.search).get('b') || 'https://test-website-b.pages.dev';
+    const results = (window.__results = { done: false, rows: {} });
+
+    function probe(name) {
+      return new Promise((resolve) => {
+        const script = document.createElement('script');
+        script.src = B + '/adblock-wildcard-token/' + name + '?' + Math.random().toString(36).slice(2);
+        script.onload = () => { script.remove(); resolve('loaded'); };
+        script.onerror = () => { script.remove(); resolve('blocked'); };
+        document.head.append(script);
+      });
+    }
+
+    (async () => {
+      const rows = document.getElementById('rows');
+      rows.textContent = '';
+      for (const name of ['wcbucket.js', 'xwcbucket.js']) {
+        const result = await probe(name);
+        results.rows[name] = result;
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td><code></code></td><td></td>';
+        tr.cells[0].firstChild.textContent = name;
+        tr.cells[1].innerHTML = result === 'blocked'
+          ? '<span class="ok">blocked</span>'
+          : '<span class="fail">loaded</span>';
+        rows.appendChild(tr);
+      }
+      results.done = true;
+    })();
+  </script>
+</body>
+</html>

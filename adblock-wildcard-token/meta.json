@@ -1,0 +1,5 @@
+{
+  "title": "Ad-Block Filter With a Leading Wildcard",
+  "description": "Checks that the custom filter *wcbucket.js blocks xwcbucket.js.",
+  "added": "2026-12-23"
+}
